@@ -1,0 +1,194 @@
+import React, { useState } from "react";
+
+// 단파일 React 컴포넌트: 고스톱 점수 계산기 // 사용법: Tailwind가 설정된 리액트 프로젝트에 붙여넣고 사용하세요.
+
+export default function GostopScoreCalculator() { const emptyPlayer = (idx) => ({ id: idx, name: Player ${idx + 1}, gwang: 0, gwangIncludesRain: false, // whether one of the gwangs is the rain bright animal: 0, hasGodori: false, ribbons: 0, hongDan: false, // 3 red ribbons with poems cheongDan: false, // 3 blue ribbons choDan: false, // 3 red ribbons without poems ordinaryJunk: 0, doubleJunk: 0, // e.g. rain or coloured paulownia that count as 2 junk septAsJunk: false, // september card counted as 2 junk heundeum: 0, // number of shown 3-of-a-kind sets (흔들기) });
+
+const [players, setPlayers] = useState([emptyPlayer(0), emptyPlayer(1), emptyPlayer(2)]); const [winnerIndex, setWinnerIndex] = useState(0); const [goCount, setGoCount] = useState(0); const [nagariPrev, setNagariPrev] = useState(false); const [target, setTarget] = useState(3); // stop target (보통 3~7) — 보여주기용
+
+function updatePlayer(i, patch) { setPlayers((p) => p.map((pl, idx) => (idx === i ? { ...pl, ...patch } : pl))); }
+
+function addPlayer() { setPlayers((p) => [...p, emptyPlayer(p.length)]); } function removePlayer() { setPlayers((p) => (p.length > 2 ? p.slice(0, -1) : p)); if (winnerIndex >= players.length - 1) setWinnerIndex(0); }
+
+// 계산 관련 헬퍼 function calcGwangPoints(gwang, includesRain) { if (gwang >= 5) return 15; if (gwang === 4) return 4; if (gwang === 3) return includesRain ? 2 : 3; return 0; }
+
+function calcAnimalPoints(animal, hasGodori) { let pts = 0; if (animal >= 5) pts += animal - 4; // 5개 -> 1점, 6개 -> 2점 ... if (hasGodori) pts += 5; // godori 보너스 return pts; }
+
+function calcRibbonPoints(ribbons, hongDan, cheongDan, choDan) { let pts = 0; if (ribbons >= 5) pts += ribbons - 4; // 5장 -> 1점, +1씩 if (hongDan) pts += 3; if (cheongDan) pts += 3; if (choDan) pts += 3; return pts; }
+
+function calcJunkUnits(ord, dbl, septAsJunk) { // ordinary junk counts 1, doubleJunk counts as 2 each return ord + dbl * 2 + (septAsJunk ? 2 : 0); }
+
+function calcJunkPoints(units) { if (units >= 10) return units - 9; // 10개 -> 1점, 11개 -> 2점 return 0; }
+
+function calcBaseScoreForPlayer(pl) { const gwangPts = calcGwangPoints(pl.gwang, pl.gwangIncludesRain); const animalPts = calcAnimalPoints(pl.animal, pl.hasGodori); const ribbonPts = calcRibbonPoints(pl.ribbons, pl.hongDan, pl.cheongDan, pl.choDan); const junkUnits = calcJunkUnits(pl.ordinaryJunk, pl.doubleJunk, pl.septAsJunk); const junkPts = calcJunkPoints(junkUnits);
+
+const base = gwangPts + animalPts + ribbonPts + junkPts;
+return {
+  base,
+  breakdown: { gwangPts, animalPts, ribbonPts, junkPts, junkUnits },
+};
+
+}
+
+// 메인 계산: 각 상대에게 받을 칩(또는 지불할 칩)을 계산 function calculateResults() { const playerStats = players.map((pl) => ({ ...pl, ...calcBaseScoreForPlayer(pl) })); if (players.length < 2) return { playerStats, payouts: [] };
+
+const winner = playerStats[winnerIndex];
+const base = winner.base;
+// 고(Go) 점수 처리: 1고 -> +1, 2고 -> +2, 3고 이상은 +2 점을 더한 뒤 배수 적용(아래)
+const addForGo = Math.min(goCount, 2);
+const scoreAfterGoAdd = base + addForGo;
+
+// 배수 처리(누적)
+let globalMultiplier = 1;
+// 흔들기(heundeum) -- 보여준 세장 세트마다 2배
+if (winner.heundeum && winner.heundeum > 0) globalMultiplier *= Math.pow(2, winner.heundeum);
+// 3고 이상이면 고(3고->2배, 4고->4배...) 고 횟수 - 2 만큼 2의 제곱
+if (goCount >= 3) globalMultiplier *= Math.pow(2, goCount - 2);
+// 이전 판 낙가리(옵션)으로 인한 2배
+if (nagariPrev) globalMultiplier *= 2;
+// 메웅따(멍따) - 동물(아니면 animalUnits?)이 7개 이상이면 2배
+const winnerAnimalUnits = winner.animal; // pagat: animal 'cards' count
+if (winnerAnimalUnits >= 7) globalMultiplier *= 2;
+
+// 이제 각 상대별로 추가 배수(밝은 광이 있고 상대가 광 0인 경우 등)
+const payouts = players.map((op, idx) => {
+  if (idx === winnerIndex) return null;
+  let mult = globalMultiplier;
+  // 광-박: winner가 광 점수가 있고 상대가 광을 하나도 못가졌으면 2배
+  if (winner.breakdown.gwangPts > 0 && players[idx].gwang === 0) mult *= 2;
+  // 피-박: winner가 junkUnits >=10이고, 상대가 junkUnits <5이면 2배
+  const winnerJunkUnits = winner.breakdown.junkUnits;
+  const oppJunkUnits = calcJunkUnits(players[idx].ordinaryJunk, players[idx].doubleJunk, players[idx].septAsJunk);
+  if (winnerJunkUnits >= 10 && oppJunkUnits < 5) mult *= 2;
+
+  const final = scoreAfterGoAdd * mult;
+  return { opponentIndex: idx, multiplier: mult, finalPoints: final };
+});
+
+return { playerStats, payouts };
+
+}
+
+const { playerStats, payouts } = calculateResults();
+
+return ( <div className="p-6 max-w-4xl mx-auto"> <header className="mb-6"> <h1 className="text-2xl font-bold">고스톱 점수 계산기</h1> <p className="text-sm text-muted-foreground mt-1">카카를 위해 이지(EZ)가 만든 계산기 — 실제 규칙은 지역마다 다를 수 있습니다.</p> </header>
+
+<section className="mb-4 flex gap-2 items-center">
+    <label className="text-sm">플레이어 수:</label>
+    <button className="px-3 py-1 rounded bg-gray-200" onClick={removePlayer}>-</button>
+    <span className="px-2">{players.length}</span>
+    <button className="px-3 py-1 rounded bg-gray-200" onClick={addPlayer}>+</button>
+
+    <div className="ml-6">
+      <label className="mr-2">목표 점수(target):</label>
+      <input type="number" value={target} onChange={(e) => setTarget(parseInt(e.target.value || "0"))} className="w-20 p-1 border rounded" />
+    </div>
+
+    <div className="ml-auto flex items-center gap-2">
+      <label className="text-sm">이전 판 낙가리 2배:</label>
+      <input type="checkbox" checked={nagariPrev} onChange={(e) => setNagariPrev(e.target.checked)} />
+    </div>
+  </section>
+
+  <div className="grid gap-4">
+    {players.map((pl, i) => (
+      <div key={pl.id} className="p-3 border rounded">
+        <div className="flex items-center gap-3">
+          <input className="w-28 p-1 border rounded" value={pl.name} onChange={(e) => updatePlayer(i, { name: e.target.value })} />
+          <label className="flex items-center gap-1"><input type="radio" name="winner" checked={winnerIndex === i} onChange={() => setWinnerIndex(i)} /> 승자</label>
+          <div className="ml-auto text-sm text-gray-600">기본점수: <strong>{playerStats[i]?.base ?? 0}</strong></div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs">광 갯수</label>
+            <input type="number" min="0" value={pl.gwang} onChange={(e) => updatePlayer(i, { gwang: Math.max(0, parseInt(e.target.value || "0")) })} className="w-20 p-1 border rounded" />
+            <label className="ml-2 text-xs"><input type="checkbox" checked={pl.gwangIncludesRain} onChange={(e) => updatePlayer(i, { gwangIncludesRain: e.target.checked })} /> 광에 비 포함?</label>
+          </div>
+
+          <div>
+            <label className="block text-xs">동물(열끗/멍)</label>
+            <input type="number" min="0" value={pl.animal} onChange={(e) => updatePlayer(i, { animal: Math.max(0, parseInt(e.target.value || "0")) })} className="w-20 p-1 border rounded" />
+            <label className="ml-2 text-xs"><input type="checkbox" checked={pl.hasGodori} onChange={(e) => updatePlayer(i, { hasGodori: e.target.checked })} /> 고도리(2/4/8)</label>
+          </div>
+
+          <div>
+            <label className="block text-xs">띠(리본)</label>
+            <input type="number" min="0" value={pl.ribbons} onChange={(e) => updatePlayer(i, { ribbons: Math.max(0, parseInt(e.target.value || "0")) })} className="w-20 p-1 border rounded" />
+            <div className="mt-1 text-xs">
+              <label className="mr-2"><input type="checkbox" checked={pl.hongDan} onChange={(e) => updatePlayer(i, { hongDan: e.target.checked })} /> 홍단(3)</label>
+              <label className="mr-2"><input type="checkbox" checked={pl.cheongDan} onChange={(e) => updatePlayer(i, { cheongDan: e.target.checked })} /> 청단(3)</label>
+              <label><input type="checkbox" checked={pl.choDan} onChange={(e) => updatePlayer(i, { choDan: e.target.checked })} /> 초단(3)</label>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs">피(일반)</label>
+            <input type="number" min="0" value={pl.ordinaryJunk} onChange={(e) => updatePlayer(i, { ordinaryJunk: Math.max(0, parseInt(e.target.value || "0")) })} className="w-20 p-1 border rounded" />
+            <div className="mt-1 text-xs">
+              <label className="mr-2"><input type="checkbox" checked={pl.septAsJunk} onChange={(e) => updatePlayer(i, { septAsJunk: e.target.checked })} /> 9월카드를 피로 사용(2피)</label>
+              <div className="mt-1">더블 피(예: 11월/12월 색피) 수: <input type="number" min="0" value={pl.doubleJunk} onChange={(e) => updatePlayer(i, { doubleJunk: Math.max(0, parseInt(e.target.value || "0")) })} className="w-16 p-1 border rounded ml-2" /></div>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs">흔들기(보여준 3장 세트 수)</label>
+            <input type="number" min="0" value={pl.heundeum} onChange={(e) => updatePlayer(i, { heundeum: Math.max(0, parseInt(e.target.value || "0")) })} className="w-20 p-1 border rounded" />
+          </div>
+
+        </div>
+      </div>
+    ))}
+  </div>
+
+  <section className="mt-4 p-3 border rounded">
+    <div className="flex items-center gap-3">
+      <label className="text-sm">고 횟수:</label>
+      <input type="number" min="0" value={goCount} onChange={(e) => setGoCount(Math.max(0, parseInt(e.target.value || "0")))} className="w-20 p-1 border rounded" />
+      <div className="ml-6 text-sm">승자 기본점수: <strong>{playerStats[winnerIndex]?.base ?? 0}</strong></div>
+    </div>
+
+    <div className="mt-3">
+      <h3 className="font-medium">결과(요약)</h3>
+      <div className="mt-2">
+        <p className="text-sm">승자: <strong>{players[winnerIndex].name}</strong></p>
+        <p className="text-sm">기본점수(합): <strong>{playerStats[winnerIndex]?.base ?? 0}</strong></p>
+        <p className="text-sm">고 추가(+1/+2): <strong>{Math.min(goCount,2)}</strong></p>
+        <p className="text-sm">총점(고 추가 전): <strong>{playerStats[winnerIndex]?.base ?? 0}</strong></p>
+      </div>
+
+      <div className="mt-3">
+        <table className="w-full text-sm border-collapse">
+          <thead>
+            <tr className="text-left">
+              <th className="border-b py-2">상대</th>
+              <th className="border-b py-2">배수</th>
+              <th className="border-b py-2">지불(칩)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {payouts.map((p, idx) => (
+              p ? (
+                <tr key={idx} className="odd:bg-gray-50">
+                  <td className="py-2">{players[p.opponentIndex].name}</td>
+                  <td className="py-2">{p.multiplier}x</td>
+                  <td className="py-2">{p.finalPoints}</td>
+                </tr>
+              ) : null
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="mt-3 text-xs text-gray-600">
+        <p>참고: 지역/가정마다 규칙이 매우 다릅니다. 이 계산기는 Pagat 및 일반 고스톱 규칙(광/피/열끗/띠 기준)을 기반으로 한 범용 계산기입니다.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer className="mt-6 text-xs text-gray-500">이 도구는 학습/참고용입니다. 실제 내기나 돈이 걸린 게임의 경우 플레이 전 규칙을 반드시 모두 합의하세요.</footer>
+</div>
+
+); }
+
+}
